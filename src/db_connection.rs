@@ -50,6 +50,7 @@ use std::{
 #[cfg(not(feature = "browser"))]
 use tokio::{
     runtime::{self, Runtime},
+    sync::mpsc::UnboundedSender as TokioSender,
     sync::Mutex as TokioMutex,
 };
 
@@ -103,6 +104,9 @@ pub struct DbContextImpl<M: SpacetimeModule> {
     /// This may be none if we have not yet received the [`ws::v2::InitialConnection`] message.
     connection_id: SharedCell<Option<ConnectionId>>,
 
+    /// Send channel for all database updates (cacheless mode).
+    update_send: Option<TokioSender<M::DbUpdate>>,
+
     pub(crate) extra_logging: Option<SharedCell<File>>,
 }
 
@@ -122,6 +126,7 @@ impl<M: SpacetimeModule> Clone for DbContextImpl<M> {
             pending_mutations_recv: Arc::clone(&self.pending_mutations_recv),
             identity: Arc::clone(&self.identity),
             connection_id: Arc::clone(&self.connection_id),
+            update_send: self.update_send.clone(),
             extra_logging: Option::<Arc<_>>::clone(&self.extra_logging),
         }
     }
@@ -303,7 +308,12 @@ impl<M: SpacetimeModule> DbContextImpl<M> {
         // so that it will be unlocked when callbacks run.
         let applied_diff = {
             let mut cache = self.cache.lock().unwrap();
-            update.apply_to_client_cache(&mut *cache)
+            if let Some(update_send) = &self.update_send {
+                update_send.send(update).unwrap();
+                Default::default()
+            } else {
+                update.apply_to_client_cache(&mut *cache)
+            }
         };
         let mut inner = self.inner.lock().unwrap();
 
@@ -861,6 +871,8 @@ pub struct DbConnectionBuilder<M: SpacetimeModule> {
     additional_logging_path: Option<PathBuf>,
 
     params: WsParams,
+
+    update_send: Option<TokioSender<M::DbUpdate>>,
 }
 
 /// This process's global connection ID, which will be attacked to all connections it makes.
@@ -918,6 +930,7 @@ impl<M: SpacetimeModule> DbConnectionBuilder<M> {
             on_disconnect: None,
             additional_logging_path: None,
             params: <_>::default(),
+            update_send: None,
         }
     }
 
@@ -1008,6 +1021,7 @@ but you must call one of them, or else the connection will never progress.
             pending_mutations_recv,
             connection_id_override,
             extra_logging,
+            self.update_send,
         ))
     }
 
@@ -1051,6 +1065,7 @@ but you must call one of them, or else the connection will never progress.
             pending_mutations_recv,
             connection_id_override,
             extra_logging,
+            self.update_send,
         ))
     }
 
@@ -1112,6 +1127,16 @@ but you must call one of them, or else the connection will never progress.
     /// If this method is not called, the server chooses the default.
     pub fn with_confirmed_reads(mut self, confirmed: bool) -> Self {
         self.params.confirmed = Some(confirmed);
+        self
+    }
+
+    /// Register a channel to receive all database updates instead of applying them to the client cache.
+    ///
+    /// When a channel is set, all database updates bypass the internal client cache
+    /// and are sent to the external channel instead, enabling a "cacheless" architecture
+    /// where the application manages its own state.
+    pub fn with_channel(mut self, sender: TokioSender<M::DbUpdate>) -> Self {
+        self.update_send = Some(sender);
         self
     }
 
@@ -1230,6 +1255,7 @@ fn build_db_ctx<M: SpacetimeModule>(
     pending_mutations_recv: SharedAsyncCell<mpsc::UnboundedReceiver<PendingMutation<M>>>,
     connection_id: Option<ConnectionId>,
     extra_logging: Option<SharedCell<File>>,
+    update_send: Option<TokioSender<M::DbUpdate>>,
 ) -> DbContextImpl<M> {
     let mut cache = ClientCache::new(extra_logging.clone());
     M::register_tables(&mut cache);
@@ -1247,6 +1273,7 @@ fn build_db_ctx<M: SpacetimeModule>(
         identity: Arc::new(StdMutex::new(None)),
         connection_id: Arc::new(StdMutex::new(connection_id)),
         extra_logging,
+        update_send,
     }
 }
 
