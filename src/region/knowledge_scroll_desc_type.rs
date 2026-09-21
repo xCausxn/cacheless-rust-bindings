@@ -71,3 +71,5 @@ impl __sdk::__query_builder::HasIxCols for KnowledgeScrollDesc {
         }
     }
 }
+
+impl __sdk::__query_builder::CanBeLookupTable for KnowledgeScrollDesc {}

@@ -64,3 +64,5 @@ impl __sdk::__query_builder::HasIxCols for InteriorPortalConnectionsDesc {
         }
     }
 }
+
+impl __sdk::__query_builder::CanBeLookupTable for InteriorPortalConnectionsDesc {}
