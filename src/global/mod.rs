@@ -52,6 +52,7 @@ pub mod admin_create_chat_message_reducer;
 pub mod admin_create_direct_chat_message_reducer;
 pub mod admin_create_entity_name_report_reducer;
 pub mod admin_create_player_report_reducer;
+pub mod admin_deduct_shards_reducer;
 pub mod admin_delete_chat_message_reducer;
 pub mod admin_delete_moderation_action_log_entry_reducer;
 pub mod admin_grant_shards_reducer;
@@ -440,6 +441,7 @@ pub mod extract_outcome_state_table;
 pub mod extract_outcome_state_type;
 pub mod extract_outcome_state_v_1_table;
 pub mod extract_outcome_state_v_2_type;
+pub mod extraction_buff_requirement_type;
 pub mod extraction_recipe_desc_table;
 pub mod extraction_recipe_desc_type;
 pub mod extraction_spawned_placeable_type;
@@ -650,6 +652,9 @@ pub mod import_weapon_type_desc_reducer;
 pub mod import_wind_params_desc_reducer;
 pub mod import_world_region_name_state_reducer;
 pub mod import_world_region_state_reducer;
+pub mod infrastructure_fuel_state_table;
+pub mod infrastructure_fuel_state_type;
+pub mod infrastructure_fuel_type;
 pub mod input_item_stack_type;
 pub mod insert_developer_identity_reducer;
 pub mod inter_module_message_counter_type;
@@ -1302,6 +1307,7 @@ pub use admin_create_chat_message_reducer::admin_create_chat_message;
 pub use admin_create_direct_chat_message_reducer::admin_create_direct_chat_message;
 pub use admin_create_entity_name_report_reducer::admin_create_entity_name_report;
 pub use admin_create_player_report_reducer::admin_create_player_report;
+pub use admin_deduct_shards_reducer::admin_deduct_shards;
 pub use admin_delete_chat_message_reducer::admin_delete_chat_message;
 pub use admin_delete_moderation_action_log_entry_reducer::admin_delete_moderation_action_log_entry;
 pub use admin_grant_shards_reducer::admin_grant_shards;
@@ -1690,6 +1696,7 @@ pub use extract_outcome_state_table::*;
 pub use extract_outcome_state_type::ExtractOutcomeState;
 pub use extract_outcome_state_v_1_table::*;
 pub use extract_outcome_state_v_2_type::ExtractOutcomeStateV2;
+pub use extraction_buff_requirement_type::ExtractionBuffRequirement;
 pub use extraction_recipe_desc_table::*;
 pub use extraction_recipe_desc_type::ExtractionRecipeDesc;
 pub use extraction_spawned_placeable_type::ExtractionSpawnedPlaceable;
@@ -1900,6 +1907,9 @@ pub use import_weapon_type_desc_reducer::import_weapon_type_desc;
 pub use import_wind_params_desc_reducer::import_wind_params_desc;
 pub use import_world_region_name_state_reducer::import_world_region_name_state;
 pub use import_world_region_state_reducer::import_world_region_state;
+pub use infrastructure_fuel_state_table::*;
+pub use infrastructure_fuel_state_type::InfrastructureFuelState;
+pub use infrastructure_fuel_type::InfrastructureFuel;
 pub use input_item_stack_type::InputItemStack;
 pub use insert_developer_identity_reducer::insert_developer_identity;
 pub use inter_module_message_counter_type::InterModuleMessageCounter;
@@ -2603,6 +2613,10 @@ pub enum Reducer {
     },
     AdminCreatePlayerReport {
         request: CreatePlayerReportRequest,
+    },
+    AdminDeductShards {
+        identity: String,
+        amount: u32,
     },
     AdminDeleteChatMessage {
         entity_id: u64,
@@ -3884,6 +3898,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::AdminCreateDirectChatMessage { .. } => "admin_create_direct_chat_message",
             Reducer::AdminCreateEntityNameReport { .. } => "admin_create_entity_name_report",
             Reducer::AdminCreatePlayerReport { .. } => "admin_create_player_report",
+            Reducer::AdminDeductShards { .. } => "admin_deduct_shards",
             Reducer::AdminDeleteChatMessage { .. } => "admin_delete_chat_message",
             Reducer::AdminDeleteModerationActionLogEntry { .. } => {
                 "admin_delete_moderation_action_log_entry"
@@ -4501,6 +4516,13 @@ Reducer::AdminCreateChatMessage{
                 request,
 }             => __sats::bsatn::to_vec(&admin_create_player_report_reducer::AdminCreatePlayerReportArgs {
                 request: request.clone(),
+}),
+            Reducer::AdminDeductShards{
+                identity,
+                amount,
+}             => __sats::bsatn::to_vec(&admin_deduct_shards_reducer::AdminDeductShardsArgs {
+                identity: identity.clone(),
+                amount: amount.clone(),
 }),
             Reducer::AdminDeleteChatMessage{
                 entity_id,
@@ -6742,6 +6764,7 @@ pub struct DbUpdate {
     pub herd_state: __sdk::TableUpdate<HerdState>,
     pub hexite_exchange_entry_desc: __sdk::TableUpdate<HexiteExchangeEntryDesc>,
     pub identity_role: __sdk::TableUpdate<IdentityRole>,
+    pub infrastructure_fuel_state: __sdk::TableUpdate<InfrastructureFuelState>,
     pub inter_module_message: __sdk::TableUpdate<InterModuleMessage>,
     pub inter_module_message_v_2: __sdk::TableUpdate<InterModuleMessageV2>,
     pub inter_module_message_v_3: __sdk::TableUpdate<InterModuleMessageV3>,
@@ -7324,6 +7347,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "identity_role" => db_update
                     .identity_role
                     .append(identity_role_table::parse_table_update(table_update)?),
+                "infrastructure_fuel_state" => db_update.infrastructure_fuel_state.append(
+                    infrastructure_fuel_state_table::parse_table_update(table_update)?,
+                ),
                 "inter_module_message" => db_update.inter_module_message.append(
                     inter_module_message_table::parse_table_update(table_update)?,
                 ),
@@ -8460,6 +8486,12 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.identity_role = cache
             .apply_diff_to_table::<IdentityRole>("identity_role", &self.identity_role)
             .with_updates_by_pk(|row| &row.identity);
+        diff.infrastructure_fuel_state = cache
+            .apply_diff_to_table::<InfrastructureFuelState>(
+                "infrastructure_fuel_state",
+                &self.infrastructure_fuel_state,
+            )
+            .with_updates_by_pk(|row| &row.entity_id);
         diff.inter_module_message = cache
             .apply_diff_to_table::<InterModuleMessage>(
                 "inter_module_message",
@@ -9608,6 +9640,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "identity_role" => db_update
                     .identity_role
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "infrastructure_fuel_state" => db_update
+                    .infrastructure_fuel_state
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "inter_module_message" => db_update
                     .inter_module_message
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -10494,6 +10529,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "identity_role" => db_update
                     .identity_role
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "infrastructure_fuel_state" => db_update
+                    .infrastructure_fuel_state
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "inter_module_message" => db_update
                     .inter_module_message
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -11127,6 +11165,7 @@ pub struct AppliedDiff<'r> {
     herd_state: __sdk::TableAppliedDiff<'r, HerdState>,
     hexite_exchange_entry_desc: __sdk::TableAppliedDiff<'r, HexiteExchangeEntryDesc>,
     identity_role: __sdk::TableAppliedDiff<'r, IdentityRole>,
+    infrastructure_fuel_state: __sdk::TableAppliedDiff<'r, InfrastructureFuelState>,
     inter_module_message: __sdk::TableAppliedDiff<'r, InterModuleMessage>,
     inter_module_message_v_2: __sdk::TableAppliedDiff<'r, InterModuleMessageV2>,
     inter_module_message_v_3: __sdk::TableAppliedDiff<'r, InterModuleMessageV3>,
@@ -11894,6 +11933,11 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         callbacks.invoke_table_row_callbacks::<IdentityRole>(
             "identity_role",
             &self.identity_role,
+            event,
+        );
+        callbacks.invoke_table_row_callbacks::<InfrastructureFuelState>(
+            "infrastructure_fuel_state",
+            &self.infrastructure_fuel_state,
             event,
         );
         callbacks.invoke_table_row_callbacks::<InterModuleMessage>(
@@ -13451,6 +13495,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         herd_state_table::register_table(client_cache);
         hexite_exchange_entry_desc_table::register_table(client_cache);
         identity_role_table::register_table(client_cache);
+        infrastructure_fuel_state_table::register_table(client_cache);
         inter_module_message_table::register_table(client_cache);
         inter_module_message_v_2_table::register_table(client_cache);
         inter_module_message_v_3_table::register_table(client_cache);
@@ -13744,6 +13789,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "herd_state",
         "hexite_exchange_entry_desc",
         "identity_role",
+        "infrastructure_fuel_state",
         "inter_module_message",
         "inter_module_message_v2",
         "inter_module_message_v3",
